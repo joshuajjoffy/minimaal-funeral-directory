@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Minimaal | Funeral Directory</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Map Styles */
+        .us-state { fill: #e5e7eb; stroke: #fff; stroke-width: 1; cursor: pointer; transition: fill 0.2s; }
+        .us-state:hover { fill: #94a3b8; }
+        .us-state.active { fill: #3b82f6; }
+        /* Smooth Fade In */
+        .fade-in { animation: fadeIn 0.5s ease-in; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans">
+
+    <nav class="bg-white border-b border-slate-200 sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center gap-2">
+                <div class="w-8 h-8 bg-black rounded-full flex items-center justify-center text-white font-bold">M</div>
+                <span class="font-bold text-xl tracking-tight">Minimaal</span>
+            </div>
+            <div id="stats" class="text-sm text-slate-500">Connecting to DB...</div>
+        </div>
+    </nav>
+
+    <main class="max-w-7xl mx-auto px-4 py-8 grid grid-cols-1 lg:grid-cols-3 gap-8">
+        
+        <div class="lg:col-span-1 space-y-6">
+            
+            <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-100">
+                <h2 class="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-4">Find a Home</h2>
+                <div class="relative">
+                    <input type="text" id="searchInput" placeholder="Search by name or city..." 
+                        class="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-black transition">
+                    <svg class="w-5 h-5 text-slate-400 absolute left-3 top-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                </div>
+                
+                <div class="mt-4 flex items-center justify-between text-sm">
+                    <span id="resultCount" class="text-slate-500">0 results found</span>
+                    <button onclick="clearFilters()" class="text-blue-600 hover:text-blue-800 font-medium">Clear Filters</button>
+                </div>
+            </div>
+
+            <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-100">
+                <h2 class="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-4">Filter by State</h2>
+                <div class="relative w-full aspect-[4/3] bg-slate-50 rounded-lg overflow-hidden flex items-center justify-center border border-slate-100">
+                    <svg viewBox="0 0 960 600" id="us-map" class="w-full h-full">
+                        </svg>
+                    <div class="absolute bottom-2 right-2 text-xs text-slate-300">Click a state</div>
+                </div>
+                <p id="selectedStateLabel" class="mt-4 text-center font-bold text-lg text-slate-800">All States</p>
+            </div>
+        </div>
+
+        <div class="lg:col-span-2">
+            <div id="loading" class="hidden flex justify-center py-20">
+                <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-black"></div>
+            </div>
+            
+            <div id="resultsGrid" class="grid grid-cols-1 gap-4 fade-in">
+                </div>
+        </div>
+    </main>
+
+    <script>
+        // State Definitions (Simplified paths for visual demo)
+        // In production, we'd use a full GeoJSON file.
+        const STATES = {
+            'CA': { name: 'California', path: "M 50,250 L 100,250 L 100,400 L 50,400 Z" }, // Placeholder Shapes
+            'TX': { name: 'Texas', path: "M 350,400 L 450,400 L 450,550 L 350,500 Z" },
+            'NY': { name: 'New York', path: "M 800,100 L 850,100 L 850,150 L 800,150 Z" },
+            'FL': { name: 'Florida', path: "M 750,500 L 850,500 L 850,600 L 800,550 Z" },
+            // ... Logic below handles all states generically if we had paths
+        };
+
+        let currentState = null;
+        
+        // 1. Fetch Stats on Load
+        async function fetchStats() {
+            try {
+                const res = await fetch('/api/stats');
+                const data = await res.json();
+                document.getElementById('stats').innerText = `${data.total_homes} Funeral Homes Indexed`;
+            } catch (e) {
+                console.error("API Error", e);
+            }
+        }
+
+        // 2. Fetch Homes
+        async function fetchHomes(query = '', state = '') {
+            const grid = document.getElementById('resultsGrid');
+            const loading = document.getElementById('loading');
+            
+            grid.innerHTML = '';
+            loading.classList.remove('hidden');
+
+            let url = `/api/homes?`;
+            if (query) url += `q=${query}&`;
+            if (state) url += `state=${state}`;
+
+            try {
+                const res = await fetch(url);
+                const homes = await res.json();
+                
+                loading.classList.add('hidden');
+                document.getElementById('resultCount').innerText = `${homes.length} results found`;
+
+                if (homes.length === 0) {
+                    grid.innerHTML = `<div class="text-center py-20 text-slate-400">No homes found. Try a different search.</div>`;
+                    return;
+                }
+
+                // Render Cards
+                homes.forEach(home => {
+                    const card = document.createElement('div');
+                    card.className = "bg-white p-6 rounded-xl border border-slate-200 hover:shadow-md transition flex justify-between items-start";
+                    
+                    // Handle missing data gracefully
+                    const phone = home.phone ? home.phone : 'No phone available';
+                    const city = home.city ? home.city : 'Unknown City';
+                    const state = home.state ? home.state : '--';
+
+                    card.innerHTML = `
+                        <div>
+                            <h3 class="font-bold text-lg text-slate-900">${home.name}</h3>
+                            <div class="flex items-center gap-2 mt-1 text-slate-500 text-sm">
+                                <span class="bg-slate-100 px-2 py-0.5 rounded text-xs font-semibold uppercase tracking-wide">${state}</span>
+                                <span>${city}</span>
+                            </div>
+                            <div class="mt-4 text-sm text-slate-600 space-y-1">
+                                <p class="flex items-center gap-2">
+                                    <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                                    ${home.address || 'Address not listed'}
+                                </p>
+                                <p class="flex items-center gap-2">
+                                    <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"></path></svg>
+                                    ${phone}
+                                </p>
+                            </div>
+                        </div>
+                        <a href="${home.detail_url || '#'}" target="_blank" class="text-slate-300 hover:text-black transition">
+                            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
+                        </a>
+                    `;
+                    grid.appendChild(card);
+                });
+
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        // 3. Simple State Selector (Since full SVG is too big for a snippet)
+        // We create a grid of buttons for states instead of complex paths
+        function renderStateGrid() {
+            const mapContainer = document.getElementById('us-map').parentElement;
+            mapContainer.innerHTML = ''; 
+            mapContainer.className = "bg-white p-4 rounded-lg grid grid-cols-5 gap-2 max-h-60 overflow-y-auto";
+            
+            const states = ["AL","AK","AZ","AR","CA","CO","CT","DE","FL","GA","HI","ID","IL","IN","IA","KS","KY","LA","ME","MD","MA","MI","MN","MS","MO","MT","NE","NV","NH","NJ","NM","NY","NC","ND","OH","OK","OR","PA","RI","SC","SD","TN","TX","UT","VT","VA","WA","WV","WI","WY"];
+            
+            states.forEach(st => {
+                const btn = document.createElement('button');
+                btn.innerText = st;
+                btn.className = "p-2 text-xs font-bold rounded border border-slate-200 hover:bg-black hover:text-white transition";
+                btn.onclick = () => {
+                    // Reset styling
+                    document.querySelectorAll('button').forEach(b => b.classList.remove('bg-black', 'text-white'));
+                    // Set active
+                    btn.classList.add('bg-black', 'text-white');
+                    
+                    currentState = st;
+                    document.getElementById('selectedStateLabel').innerText = `Displaying: ${st}`;
+                    fetchHomes(document.getElementById('searchInput').value, st);
+                };
+                mapContainer.appendChild(btn);
+            });
+        }
+
+        // 4. Search Listener
+        let debounceTimer;
+        document.getElementById('searchInput').addEventListener('input', (e) => {
+            clearTimeout(debounceTimer);
+            debounceTimer = setTimeout(() => {
+                fetchHomes(e.target.value, currentState);
+            }, 300);
+        });
+
+        function clearFilters() {
+            currentState = null;
+            document.getElementById('searchInput').value = '';
+            document.getElementById('selectedStateLabel').innerText = "All States";
+            document.querySelectorAll('button').forEach(b => b.classList.remove('bg-black', 'text-white'));
+            fetchHomes();
+        }
+
+        // Init
+        fetchStats();
+        fetchHomes();
+        renderStateGrid();
+
+    </script>
+</body>
+</html>
